@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-from decimal import Decimal
 import json
 from pathlib import Path
+import sys
 import time
+from typing import Any
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 
@@ -24,12 +28,11 @@ from src.pricer_vectorized import (
     prepare_batch,
     price_batch_from_curve,
     price_batch_from_yields,
-    solve_batch_ytm,
 )
 from src.term_sheet import BondTermSheet
 
 
-def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) -> dict:
+def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) -> dict[str, Any]:
     """Execute end-to-end pricing, parity verification, stress tests, and demand clearing."""
     val_date = date(2026, 6, 15)
     market = build_default_market(val_date)
@@ -45,7 +48,7 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
         res = evaluate_bond_exact(term, val_date, market=market)
         exact_times_ms.append((time.perf_counter() - ts) * 1000.0)
         exact_results.append(res)
-    exact_total_s = time.perf_counter() - t0
+    exact_total_s = max(time.perf_counter() - t0, 1e-9)
 
     # 2. Vectorized NumPy batch valuation
     t_prep0 = time.perf_counter()
@@ -54,13 +57,13 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
 
     t_vec0 = time.perf_counter()
     vec_res = price_batch_from_curve(batch, market=market, solve_ytm=True)
-    vec_total_s = time.perf_counter() - t_vec0
+    vec_total_s = max(time.perf_counter() - t_vec0, 1e-9)
 
     # 3. Verify Exact vs Vectorized numerical parity & Clean=Dirty-Accrued invariant
-    exact_dirty = np.array([float(r.dirty_price) for r in exact_results])
-    exact_clean = np.array([float(r.clean_price) for r in exact_results])
-    exact_ytm = np.array([float(r.ytm) for r in exact_results])
-    exact_dur = np.array([float(r.modified_duration) for r in exact_results])
+    exact_dirty = np.array([float(r.dirty_price) for r in exact_results], dtype=np.float64)
+    exact_clean = np.array([float(r.clean_price) for r in exact_results], dtype=np.float64)
+    exact_ytm = np.array([float(r.ytm) for r in exact_results], dtype=np.float64)
+    exact_dur = np.array([float(r.modified_duration) for r in exact_results], dtype=np.float64)
 
     max_dirty_err = float(np.max(np.abs(vec_res.dirty_price - exact_dirty)))
     max_clean_err = float(np.max(np.abs(vec_res.clean_price - exact_clean)))
@@ -78,7 +81,6 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
     large_prep_s = time.perf_counter() - t_lprep0
 
     yields_probe = np.full(large_n, 0.078, dtype=np.float64)
-    # Warm up and measure repeated pricing passes
     _ = price_batch_from_yields(large_batch, yields_probe)
     pass_times_ms: list[float] = []
     for _ in range(15):
@@ -88,7 +90,7 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
 
     t_lcurve0 = time.perf_counter()
     large_curve_res = price_batch_from_curve(large_batch, market=market, solve_ytm=True)
-    large_curve_s = time.perf_counter() - t_lcurve0
+    large_curve_s = max(time.perf_counter() - t_lcurve0, 1e-9)
 
     # 5. Curve stress scenarios on the 10k-bond book
     base_mv = float(np.sum(large_curve_res.market_value))
@@ -111,7 +113,7 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
         stress_summary[name] = {
             "portfolio_mv": round(s_mv, 2),
             "pnl_delta": round(s_mv - base_mv, 2),
-            "pnl_pct": round(((s_mv - base_mv) / base_mv) * 100.0, 4),
+            "pnl_pct": round(((s_mv - base_mv) / base_mv) * 100.0, 4) if base_mv else 0.0,
         }
 
     # 6. Primary Issuance Price Elasticity & Market Clearing
@@ -134,49 +136,58 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
         segments=segments,
     )
 
-    report = {
+    parity_summary: dict[str, float] = {
+        "max_dirty_price_diff": max_dirty_err,
+        "max_clean_price_diff": max_clean_err,
+        "max_ytm_diff": max_ytm_err,
+        "max_mod_duration_diff": max_dur_err,
+        "max_clean_dirty_accrued_identity_err": max_identity_err,
+        "vec_prep_seconds": round(prep_s, 4),
+        "vec_solve_seconds": round(vec_total_s, 4),
+    }
+
+    exact_summary: dict[str, float] = {
+        "total_seconds": round(exact_total_s, 4),
+        "throughput_bonds_per_sec": round(n_parity / exact_total_s, 1),
+        "p50_ms": round(float(np.percentile(exact_times_ms, 50)), 4),
+        "p95_ms": round(float(np.percentile(exact_times_ms, 95)), 4),
+        "p99_ms": round(float(np.percentile(exact_times_ms, 99)), 4),
+    }
+
+    median_pass_ms = max(float(np.median(pass_times_ms)), 1e-6)
+    vec_summary: dict[str, float] = {
+        "schedule_prep_seconds": round(large_prep_s, 4),
+        "yield_pricing_p50_ms": round(float(np.percentile(pass_times_ms, 50)), 4),
+        "yield_pricing_p95_ms": round(float(np.percentile(pass_times_ms, 95)), 4),
+        "yield_pricing_throughput_bonds_per_sec": round(large_n / (median_pass_ms / 1000.0), 1),
+        "curve_price_plus_ytm_seconds": round(large_curve_s, 4),
+        "curve_price_plus_ytm_throughput_bonds_per_sec": round(large_n / large_curve_s, 1),
+        "base_portfolio_mv": round(base_mv, 2),
+    }
+
+    clearing_summary: dict[str, Any] = {
+        "bond_id": clearing.bond_id,
+        "supply_notional": clearing.supply_notional,
+        "clearing_clean_price": round(clearing.clearing_clean_price, 6),
+        "clearing_ytm_pct": round(clearing.clearing_ytm * 100.0, 4),
+        "oversubscription_at_par": round(clearing.oversubscription_at_par, 3),
+        "point_price_elasticity": round(clearing.point_price_elasticity, 4),
+        "arc_price_elasticity_50bp": round(clearing.arc_price_elasticity_50bp, 4),
+        "yield_elasticity": round(clearing.yield_elasticity, 4),
+        "issuer_proceeds": round(clearing.issuer_proceeds, 2),
+        "optimal_revenue_clean_price": round(clearing.optimal_revenue_clean_price, 6),
+        "optimal_revenue_proceeds": round(clearing.optimal_revenue_proceeds, 2),
+        "segment_allocations": {k: round(v, 2) for k, v in clearing.segment_allocations.items()},
+    }
+
+    report: dict[str, Any] = {
         "valuation_date": val_date.isoformat(),
         "parity_check_n": n_parity,
-        "parity_metrics": {
-            "max_dirty_price_diff": max_dirty_err,
-            "max_clean_price_diff": max_clean_err,
-            "max_ytm_diff": max_ytm_err,
-            "max_mod_duration_diff": max_dur_err,
-            "max_clean_dirty_accrued_identity_err": max_identity_err,
-        },
-        "exact_engine_n250": {
-            "total_seconds": round(exact_total_s, 4),
-            "throughput_bonds_per_sec": round(n_parity / exact_total_s, 1),
-            "p50_ms": round(float(np.percentile(exact_times_ms, 50)), 4),
-            "p95_ms": round(float(np.percentile(exact_times_ms, 95)), 4),
-            "p99_ms": round(float(np.percentile(exact_times_ms, 99)), 4),
-        },
-        "vectorized_engine_n10000": {
-            "schedule_prep_seconds": round(large_prep_s, 4),
-            "yield_pricing_p50_ms": round(float(np.percentile(pass_times_ms, 50)), 4),
-            "yield_pricing_p95_ms": round(float(np.percentile(pass_times_ms, 95)), 4),
-            "yield_pricing_throughput_bonds_per_sec": round(
-                large_n / (float(np.median(pass_times_ms)) / 1000.0), 1
-            ),
-            "curve_price_plus_ytm_seconds": round(large_curve_s, 4),
-            "curve_price_plus_ytm_throughput_bonds_per_sec": round(large_n / large_curve_s, 1),
-            "base_portfolio_mv": round(base_mv, 2),
-        },
+        "parity_metrics": parity_summary,
+        "exact_engine_n250": exact_summary,
+        "vectorized_engine_n10000": vec_summary,
         "stress_scenarios": stress_summary,
-        "demand_elasticity_clearing": {
-            "bond_id": clearing.bond_id,
-            "supply_notional": clearing.supply_notional,
-            "clearing_clean_price": round(clearing.clearing_clean_price, 6),
-            "clearing_ytm_pct": round(clearing.clearing_ytm * 100.0, 4),
-            "oversubscription_at_par": round(clearing.oversubscription_at_par, 3),
-            "point_price_elasticity": round(clearing.point_price_elasticity, 4),
-            "arc_price_elasticity_50bp": round(clearing.arc_price_elasticity_50bp, 4),
-            "yield_elasticity": round(clearing.yield_elasticity, 4),
-            "issuer_proceeds": round(clearing.issuer_proceeds, 2),
-            "optimal_revenue_clean_price": round(clearing.optimal_revenue_clean_price, 6),
-            "optimal_revenue_proceeds": round(clearing.optimal_revenue_proceeds, 2),
-            "segment_allocations": {k: round(v, 2) for k, v in clearing.segment_allocations.items()},
-        },
+        "demand_elasticity_clearing": clearing_summary,
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,17 +203,17 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
     print("-" * 72)
     print(
         f"Exact Decimal Engine (N={n_parity}): "
-        f"{report['exact_engine_n250']['throughput_bonds_per_sec']} bonds/sec "
-        f"(p50={report['exact_engine_n250']['p50_ms']} ms, p99={report['exact_engine_n250']['p99_ms']} ms)"
+        f"{exact_summary['throughput_bonds_per_sec']} bonds/sec "
+        f"(p50={exact_summary['p50_ms']} ms, p99={exact_summary['p99_ms']} ms)"
     )
     print(
         f"Vectorized NumPy Engine (N={large_n}, prepped): "
-        f"{report['vectorized_engine_n10000']['yield_pricing_throughput_bonds_per_sec']:,.0f} bonds/sec "
-        f"(p50={report['vectorized_engine_n10000']['yield_pricing_p50_ms']} ms)"
+        f"{vec_summary['yield_pricing_throughput_bonds_per_sec']:,.0f} bonds/sec "
+        f"(p50={vec_summary['yield_pricing_p50_ms']} ms)"
     )
     print(
         f"Vectorized Curve + YTM Solve (N={large_n}): "
-        f"{report['vectorized_engine_n10000']['curve_price_plus_ytm_throughput_bonds_per_sec']:,.0f} bonds/sec "
+        f"{vec_summary['curve_price_plus_ytm_throughput_bonds_per_sec']:,.0f} bonds/sec "
         f"({large_curve_s:.4f}s)"
     )
     print("-" * 72)
@@ -213,7 +224,7 @@ def run_end_to_end(output_path: Path = Path("output/evaluation_report.json")) ->
     print(f"Primary Issuance Clearing ({clearing.bond_id}, Supply=500M):")
     print(
         f"  Clearing Clean Price : {clearing.clearing_clean_price:.4f} "
-        f"(YTM = {clearing.clearing_ytm*100:.4f}%)"
+        f"(YTM = {clearing.clearing_ytm * 100:.4f}%)"
     )
     print(
         f"  Point Elasticity Ed  : {clearing.point_price_elasticity:.4f} "
@@ -240,17 +251,16 @@ def run_benchmark(sizes: list[int]) -> None:
 
         y = np.full(n, 0.078, dtype=np.float64)
         _ = price_batch_from_yields(batch, y)
-        lat_ms = []
+        lat_ms: list[float] = []
         for _ in range(10):
             ts = time.perf_counter()
             _ = price_batch_from_yields(batch, y)
             lat_ms.append((time.perf_counter() - ts) * 1000.0)
-        p50_ms = float(np.percentile(lat_ms, 50))
+        p50_ms = max(float(np.percentile(lat_ms, 50)), 1e-6)
         tp = n / (p50_ms / 1000.0)
 
         tc = time.perf_counter()
-        res = price_batch_from_curve(batch, market=market, solve_ytm=True)
-        _ = solve_batch_ytm(batch, res.dirty_price)
+        _ = price_batch_from_curve(batch, market=market, solve_ytm=True)
         curve_s = time.perf_counter() - tc
         print(f"{n}\t{prep_s:.4f}\t{p50_ms:.4f}\t\t{tp:,.0f}\t\t\t{curve_s:.4f}")
 
@@ -260,7 +270,7 @@ def main() -> None:
         prog="yubi-pricer",
         description="Yubi High-Precision Bond Pricing & Demand Elasticity Engine",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
 
     run_p = sub.add_parser("run", help="Run end-to-end sample evaluation and invariant checks.")
     run_p.add_argument("--output", type=Path, default=Path("output/evaluation_report.json"))
@@ -273,15 +283,14 @@ def main() -> None:
     serve_p.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args()
-    if args.command == "run":
-        run_end_to_end(args.output)
+    if args.command in (None, "run"):
+        out = getattr(args, "output", Path("output/evaluation_report.json"))
+        run_end_to_end(out)
     elif args.command == "benchmark":
         run_benchmark(args.sizes)
     elif args.command == "serve":
         import uvicorn
 
         uvicorn.run("src.api:app", host=args.host, port=args.port, reload=False)
-
-
 if __name__ == "__main__":
     main()
