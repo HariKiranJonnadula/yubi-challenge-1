@@ -7,7 +7,7 @@ Target Commit Hash: [Exact 7-to-40 character SHA]
 ## 1. Problem Definition
 Institutional debt platforms like Yubi price thousands of heterogeneous fixed-income securities—bullets, amortizing, step-up, callable, zero-coupon, and floating-rate notes—across strict day-count conventions and holiday calendars while clearing primary issuances against investor demand curves. The challenge is guaranteeing **zero-drift financial arithmetic** alongside **high batch throughput** under out-of-sample term sheets and curve shocks.
 
-## 2. Solution Approach with Use Case
+## 2. Solution Approach with usecase
 **User Flow (Issuance & Portfolio Risk Desk):**
 1. Submit validated `BondTermSheet` definitions and `MarketSnapshot` curves.
 2. Generate deterministic schedules applying calendar rolls, stubs, step-ups, amortization, and FRN caps/floors.
@@ -17,7 +17,7 @@ Institutional debt platforms like Yubi price thousands of heterogeneous fixed-in
 
 **Trade-Off Rationale:** Decoupling *schedule exactness* (`Decimal` in `pricer_exact.py`) from *matrix discounting* (`float64` Structure-of-Arrays tensors in `pricer_vectorized.py`) achieves sub-cent parity with >100k bonds/sec throughput.
 
-## 3. User Interface Design
+## 3. User Interface Design wherever applicable
 FastAPI serves a single-page interactive workbench at `/` (`src/api.py`) with term-sheet inputs (`ACT/365F`, `ACT/ACT_ICMA`, `30/360_US`, `ACT/360`), live KPI cards (Clean/Dirty Price, YTM, Modified Duration, DV01, Z-Spread, Clearing Price, Elasticity $E_d$), an SVG demand-vs-supply curve plot, and a cash-flow table.
 
 ## 4. System Architecture & Technical Approach

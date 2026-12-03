@@ -16,13 +16,11 @@ A deterministic, dual-tier fixed-income pricing, risk analytics, and primary/sec
 ## Repository Structure
 
 ```text
-.
+yubi-challenge-1/
 ├── README.md
 ├── SUBMISSION.md
 ├── Dockerfile
-├── Makefile
 ├── pyproject.toml
-├── requirements.txt
 ├── src/
 │   ├── __init__.py
 │   ├── conventions.py
@@ -48,15 +46,13 @@ A deterministic, dual-tier fixed-income pricing, risk analytics, and primary/sec
 Run end-to-end valuation, exact-vs-vectorized parity verification, 10,000-bond stress tests, and primary issuance demand clearing in under 25 seconds:
 
 ```bash
-python -m src.cli run
+docker build -t yubi-bond-pricer:1.0.0 . && docker run --rm yubi-bond-pricer:1.0.0
 ```
 
-Equivalent `make` or Docker one-command routines (pinned dependencies in `requirements.txt` and `pyproject.toml`):
+Or run directly in Python (with pinned dependencies from `pyproject.toml`):
 
 ```bash
-make run
-# or
-docker build -t yubi-bond-pricer:1.0.0 . && docker run --rm yubi-bond-pricer:1.0.0
+pip install ".[dev]" && python -m src.cli run
 ```
 
 ### Additional Commands
