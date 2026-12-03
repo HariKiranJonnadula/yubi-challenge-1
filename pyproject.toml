@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools==82.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yubi-bond-pricing-engine"
+version = "1.0.0"
+description = "Deterministic, high-throughput fixed-income bond pricing and demand elasticity engine for the Yubi Engineering Campus Challenge."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy==1.26.4",
+    "scipy==1.15.3",
+    "pydantic==2.13.5",
+    "fastapi==0.142.2",
+    "uvicorn==0.54.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.1.1",
+    "httpx==0.28.1",
+]
+
+[project.scripts]
+yubi-pricer = "src.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
