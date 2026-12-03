@@ -21,6 +21,9 @@ yubi-challenge-1/
 ├── SUBMISSION.md
 ├── Dockerfile
 ├── pyproject.toml
+├── docker/
+│   ├── Dockerfile.api
+│   └── compose.yml
 ├── src/
 │   ├── __init__.py
 │   ├── conventions.py
@@ -66,4 +69,7 @@ python -m src.cli benchmark --sizes 1000 10000 50000
 
 # Launch FastAPI REST API + Interactive Web UI at http://127.0.0.1:8000
 python -m src.cli serve --host 127.0.0.1 --port 8000
+
+# Or run the API container via Docker Compose
+docker compose -f docker/compose.yml up --build pricer-api
 ```

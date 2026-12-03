@@ -1,0 +1,19 @@
+services:
+  pricer-eval:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: yubi-bond-pricer-eval
+
+  pricer-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    container_name: yubi-bond-pricer-api
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
