@@ -25,6 +25,9 @@ dev = [
 [project.scripts]
 yubi-pricer = "src.cli:main"
 
+[tool.setuptools.packages.find]
+include = ["src*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
